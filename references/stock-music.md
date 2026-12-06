@@ -2,6 +2,8 @@
 
 A sizzle reel lives or dies on its music. The track sets the pace of the cuts, carries the energy between clips, and is the first thing a viewer feels. This reference covers finding an appropriate track online, checking its license, and handing it to the mix.
 
+**Ownership:** sourcing, license verification and documentation are Claude's job, end to end — never the user's. Verify the license on the track page and the license terms themselves (not the search-result label), confirm it covers synchronization, trimming, commercial use and distribution on YouTube AND Instagram, and write the result into `MUSIC_LICENSE.md` in the exports folder: track, artist, library, track URL, license URL, date checked, permitted uses, and the copy-ready attribution line if one is required. Present the user only verified tracks, with their license status stated. If a track cannot be verified, reject it and find another; if a library is unreachable, try a different provider. Default to free tracks needing no account; never purchase, subscribe or create an account on the user's behalf without explicit authorization.
+
 ## What to pick
 
 - **Instrumental.** Lyrics compete with the podcast voices. If a track has a vocal version and an instrumental version, take the instrumental.

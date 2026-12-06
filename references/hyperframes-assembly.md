@@ -1,8 +1,17 @@
-# HyperFrames Finishing Path — Branded Cards, Punch-Ins, Captions
+# HyperFrames Assembly — Advanced Alternative Renderer (Not Required)
 
-Sizlecut's built-in FFmpeg path (build_reel.py + mix_audio.py) always works. When the **HyperFrames** skill and its **media-use** companion are installed in the same Claude setup, this finishing path replaces the plain concatenation with a timeline assembly that looks produced rather than merely edited: the extracted clips are placed on a timeline, wrapped in the podcast's own branding, punched in on the big beats, captioned from the transcript, and rendered locally to a finished MP4.
+**The standard Sizlecut finish is built in.** `scripts/finish_reel.py`
+renders the branded intro/outro cards, punch-ins and styled burned-in
+captions for every standard production, using only FFmpeg — no additional
+skills. Never present HyperFrames to the user as a missing piece, and never
+describe the built-in finish as unavailable.
 
-If HyperFrames is not available, say so and use the built-in path — never fake the finish.
+This document exists only for technical users who already run the
+HyperFrames and media-use skills and explicitly ask to render the finish
+through them instead. In that case the HyperFrames timeline assembly below
+can substitute for finish_reel.py. It is an alternative renderer for the
+same features — not an upgrade the standard workflow needs, and not a step
+to recommend unprompted.
 
 ## What this path adds
 
