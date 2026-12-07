@@ -59,6 +59,17 @@ essential source materials, additional costs and genuine unresolved blockers
 are the only exceptions. When one occurs, explain the single necessary user
 action in plain English and resume the workflow once it is resolved.
 
+**Music fails closed.** The music bed is a mandatory component of every
+production, not an optional finish. A reel whose music has not been sourced,
+verified, approved, mixed and gate-checked is an INCOMPLETE production, and
+must never be presented as finished. Sourcing failure, a missing approval, a
+failed mix, a resumed session, or an instruction to hurry ("just finish it",
+"send me what you have") never waives any music stage and never permits
+delivering a music-less reel without the incomplete label stage 15 requires.
+Every progress update and the delivery message carries one plain line on the
+music status — for example "Music: license verified, waiting for your
+approval" — until the status is VERIFIED.
+
 Never disable security protections, bypass denied permissions, or claim to
 have completed an operation that has not succeeded.
 
@@ -109,7 +120,10 @@ Create a project folder for this production (inside the podcast folder if
 writable, otherwise a new local folder) with subfolders for transcripts,
 clips, work files and exports. Keep a `project_state.json` recording the
 inventory, per-episode transcription status, approvals, branding, music and
-render status. Update it after every stage. If an unfinished project already
+render status. Update it after every stage. Keep a `MUSIC_STATUS.json`
+beside it holding the music state defined in stage 7; update it at every
+music transition and read it first on resume — never assume an earlier
+music stage succeeded. If an unfinished project already
 exists for this podcast, resume from its last verified checkpoint and reuse
 its transcripts — never retranscribe unchanged episodes.
 
@@ -182,6 +196,30 @@ why it fits, and its verified license status. (This approval may be combined
 with the stage-5 message when both are ready.) Never tell the user to check
 a license themselves.
 
+**Bound the search.** One sourcing attempt is at most three libraries and
+six candidate tracks; stop as soon as one track verifies. Approval is for
+the exact track: if the track changes, the old approval is void and the
+replacement needs its own. Never infer approval from silence or from a
+general instruction to continue. The user may pre-approve a specific
+verified track as a standing fallback for future productions — record that
+approval in the status file and it counts as approval for that track.
+
+**Track the state.** `MUSIC_STATUS.json` holds exactly one state —
+NOT_STARTED, SOURCING, BLOCKED, AWAITING_APPROVAL, APPROVED, MIX_FAILED,
+MIXED_UNVERIFIED or VERIFIED — plus the track's title, artist, local file,
+license evidence and approval record. Update it at every transition.
+
+**If sourcing fails, escalate — never skip.** When no track verifies within
+the bound, set BLOCKED and stop advancing toward delivery (other stages may
+continue; delivery may not). Present the choice in plain English, with what
+you tried, why it failed, and your recommendation:
+A — search more libraries in a new bounded attempt;
+B — the user provides a track or a link, and you verify its license;
+C — the user authorizes a paid or account-required source (explicit
+authorization before any purchase, account or license acceptance);
+D — deliver the reel now as an explicitly INCOMPLETE preview without music.
+Never proceed past this choice on silence.
+
 ### 8. Cut
 Build one clips JSON per episode and run extract_clips.py per episode
 (re-encode cuts only — frame-accurate; never `-c copy`). Then write
@@ -214,10 +252,20 @@ Do not search for, recommend or install additional video editing skills to
 provide them.
 
 ### 12. Music mix
+Before mixing, all of these must hold: `MUSIC_LICENSE.md` exists and
+documents this exact track; the track file exists locally, decodes and is
+not silent; approval for this exact track is recorded in
+`MUSIC_STATUS.json`. If any one fails, do not mix and never fall back to
+dialogue-only audio — return the status to the stage that failed and follow
+stage 7's escalation.
 Run mix_audio.py on the FINISHED reel (so the bed spans the cards too) with
 the approved track: ducked under speech, full reel length, fades at both
 ends. Dialogue stays primary and intelligible; check the mix for clipping
-and abrupt level jumps.
+and abrupt level jumps. A zero exit code from mix_audio.py is not proof of
+a mix — stage 14's gate verifies the audio itself. After a successful mix
+set the status to MIXED_UNVERIFIED; it becomes VERIFIED only when the gate
+passes on both exports. If the mix cannot be repaired after bounded
+retries, set MIX_FAILED and report the blocker.
 
 ### 13. Export — two standard deliverables
 From the finished, mixed master run export_platforms.py twice:
@@ -232,6 +280,19 @@ codecs, both streams present), a full decode pass with no errors, and frame
 grabs at the intro card, two clip boundaries, one punch-in, one captioned
 moment and the outro card, inspected visually. Check the audio for clipping
 and unintended silence. If any check fails, repair and re-render that stage.
+
+**Music gate — non-skippable.** Run
+`scripts/verify_music.py --project-dir <project> --export <youtube file>
+--export <instagram file> --dialogue-only <pre-mix assembled reel>` before
+any delivery. It checks the contents of `MUSIC_LICENSE.md`, the
+`MUSIC_STATUS.json` approval record, the track file itself, and each
+export's actual audio — including non-silent audio across the intro card
+and measurable difference from the dialogue-only reel — and writes
+`MUSIC_VERIFICATION.json` recording each export's SHA-256. Any later change
+to an export invalidates its recorded hash; rerun the gate. If the gate
+fails, the production is INCOMPLETE: repair and re-render the failing
+stage, or deliver only under stage 15's incomplete rules. Never override
+the gate, hand-write a verification result, or mark a failed check passed.
 State exactly which checks were performed; never claim to have watched or
 listened to a video in full unless the tools available actually allowed it.
 
@@ -239,7 +300,13 @@ listened to a video in full unless the tools available actually allowed it.
 Present the production in plain English: the two finished files, the final
 running time and dimensions, the music track and its verified license status
 with the MUSIC_LICENSE.md location and any required credit line, and any
-check that could not be performed. No command logs or intermediate files
+check that could not be performed. If any music requirement is unmet, the
+delivery is an incomplete preview, never a finished production: its first
+line reads "INCOMPLETE PRODUCTION — MUSIC REQUIREMENT NOT MET", it names
+the specific missing requirement, states plainly whether music is present,
+gives the next action that would complete the production, and the files
+are named with INCOMPLETE. Do not call such files final or ready to
+publish. No command logs or intermediate files
 unless asked. Keep the transcripts, project state, manifest and license
 report; delete only this job's disposable temporary files. Never delete
 original episodes or prior exports. Deliver files locally — never upload or
@@ -254,6 +321,8 @@ incomplete production — say so, and name what is missing.
 - [ ] Selected moments approved by the user
 - [ ] Music license verified for YouTube + Instagram, track approved
 - [ ] MUSIC_LICENSE.md saved with the exports
+- [ ] verify_music.py gate passed on both exports; MUSIC_VERIFICATION.json
+  hashes match the delivered files; MUSIC_STATUS.json reports VERIFIED
 - [ ] Clips extracted frame-accurately
 - [ ] Branded intro and outro cards rendered
 - [ ] Punch-ins applied
@@ -299,6 +368,7 @@ script with an improvised one.
 - `scripts/make_captions.py` — timeline-aligned SRT captions
 - `scripts/finish_reel.py` — branded cards, punch-ins, caption burn-in
 - `scripts/mix_audio.py` — music bed, ducking, fades
+- `scripts/verify_music.py` — pre-delivery music gate (stage 14)
 - `scripts/export_platforms.py` — platform exports
 
 References: `references/transcription-guide.md` (Whisper models),

@@ -114,6 +114,23 @@ Sidechain-ducks the music under speech, loops/trims it to the video
 length, fades both ends. `--bg-end` defaults to the end of the video —
 leave it unset for a full-length bed.
 
+## verify_music.py — pre-delivery music gate
+
+```
+PY scripts/verify_music.py --project-dir <project_dir> --export <file.mp4>
+    [--export <file.mp4> ...] [--dialogue-only <premix_reel.mp4>]
+    [--master <mixed_master.mp4>]
+```
+Checks MUSIC_LICENSE.md's required fields (track, artist, library, license,
+date checked, YouTube and Instagram use), the MUSIC_STATUS.json approval
+record and track file (must exist, decode, and be non-silent), and every
+export's audio: streams present, non-silent audio across the intro-card
+window, and — when the pre-mix reel is passed — measurable difference from
+the dialogue-only audio. Writes MUSIC_VERIFICATION.json with per-check
+results and each export's SHA-256 into the project dir. Exit 0 only when
+every check passes. Run it after export_platforms.py, before delivery
+(SKILL.md stage 14); any later change to an export invalidates its hash.
+
 ## export_platforms.py — platform exports
 
 ```
