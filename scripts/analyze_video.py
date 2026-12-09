@@ -7,28 +7,26 @@ Outputs structured metadata including resolution, codec, framerate,
 duration, bitrate, audio channels, and file size.
 """
 
+import argparse
 import subprocess
 import json
-import sys
 import os
 
 
 def analyze(path):
     """Extract and display video metadata."""
     if not os.path.exists(path):
-        print(f"Error: File not found: {path}")
-        sys.exit(1)
+        raise ValueError(f"File not found: {path}")
 
     cmd = [
-        "ffprobe", "-v", "quiet",
+        "ffprobe", "-v", "error",
         "-print_format", "json",
         "-show_format", "-show_streams",
         path
     ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
-        print(f"Error: ffprobe failed: {result.stderr}")
-        sys.exit(1)
+        raise ValueError(f"ffprobe failed: {result.stderr.strip()}")
 
     data = json.loads(result.stdout)
     fmt = data.get("format", {})
@@ -36,6 +34,9 @@ def analyze(path):
 
     video = next((s for s in streams if s["codec_type"] == "video"), None)
     audio = next((s for s in streams if s["codec_type"] == "audio"), None)
+
+    if video is None:
+        raise ValueError(f"No video stream in {path}")
 
     duration = float(fmt.get("duration", 0))
     size_mb = int(fmt.get("size", 0)) / (1024 * 1024)
@@ -63,6 +64,28 @@ def analyze(path):
         print(f"    Pix format: {video.get('pix_fmt', 'unknown')}")
         print(f"    Bitrate:    {int(int(video.get('bit_rate', 0)) / 1000)} kbps")
 
+        rotation = None
+        tags = video.get("tags") or {}
+        if tags.get("rotate") is not None:
+            try:
+                rotation = int(tags["rotate"])
+            except (TypeError, ValueError):
+                rotation = None
+        if rotation is None:
+            for sd in video.get("side_data_list") or []:
+                if "rotation" in sd:
+                    try:
+                        rotation = int(sd["rotation"])
+                    except (TypeError, ValueError):
+                        rotation = None
+                    break
+        if rotation:
+            print(f"    Rotation:   {rotation} degrees (stored in metadata; "
+                  f"the coded frame is {video['width']}x{video['height']})")
+
+        else:
+            print("    Rotation:   0 degrees")
+
         color_space = video.get("color_space", "")
         if color_space:
             print(f"    Color:      {color_space} / {video.get('color_transfer', '')} / {video.get('color_primaries', '')}")
@@ -81,7 +104,10 @@ def analyze(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python analyze_video.py <input_video>")
-        sys.exit(1)
-    analyze(sys.argv[1])
+    parser = argparse.ArgumentParser(description="Analyze episode video and audio metadata")
+    parser.add_argument("input_video", help="Source video file")
+    args = parser.parse_args()
+    try:
+        analyze(args.input_video)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        parser.exit(1, f"[ERROR] {exc}\n")
