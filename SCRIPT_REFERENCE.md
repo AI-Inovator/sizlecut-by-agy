@@ -15,11 +15,13 @@ Never system pip, never `--break-system-packages`.
 ## Production sequence
 
 ```
+Set the length at intake and record it (target + source) in the project state.
 Inventory and transcribe each episode; select and approve moments; identify branding.
 Analyze the music and document its source and rights basis.
 Extract and order the approved clips; build the reel, captions and cards.
 Plan the music against the finished timeline, mix, then verify the alignment.
-Export the mixed master twice. Check both videos and finalize their music gate.
+Render candidate exports from the mixed master; check both and finalize their music gate.
+Deliver the gate-verified exports, then run and record the post-delivery review.
 ```
 
 ## analyze_video.py — episode metadata
@@ -44,7 +46,16 @@ first, falls back to openai-whisper. The first run downloads the model.
 
 ```
 PY scripts/extract_clips.py <input_video> <clips.json> [--output-dir ./clips]
+    [--project-dir <project>]
 ```
+Intake gate: before cutting, the script checks the project state
+(`--project-dir`, or discovered upward from the video, cut list or
+output dir). `project_state.json` must record `target_duration_s` as a
+positive finite number and `target_duration_source` as `"asked"` (the
+owner was asked and answered, or accepted the default when asked) or
+`"defaulted"` (the ~120 s default was recorded as defaulted because no
+answer was obtained). Anything missing refuses with a nonzero exit and
+nothing is cut — the reel's length is never silently assumed.
 clips.json:
 ```json
 {"clips": [{"start": 372.0, "end": 381.5, "name": "hook", "description": "..."}]}
@@ -76,8 +87,11 @@ This assembly manifest lists extracted files, while the separate
 ```
 
 Concatenates the ordered clips with xfade video crossfades and audio
-crossfades. All clips must share resolution, framerate, pixel format and
-audio layout — normalize outliers first. `--clean-cuts` lists transition
+crossfades. The only uniformity the script itself enforces is
+audio presence: clips with and without audio tracks cannot be mixed —
+normalize audio presence first. Mismatched resolution, framerate or
+pixel format is NOT rejected at build; normalize outliers first,
+because a mismatch fails loudly downstream instead. `--clean-cuts` lists transition
 numbers (1 = the join between clip 1 and clip 2) to render as clean hard
 cuts instead of crossfades — use them where a crossfade would smear
 dialogue; groups between clean cuts are crossfaded internally and then
@@ -219,8 +233,19 @@ PY scripts/mix_audio.py <video> <music_file> <output.mp4>
     [--bg-volume 0.12] [--speech-boost 1.8] [--intro-volume 0.7]
     [--intro-duration 5] [--fade-duration 3] [--outro-fade 5] [--bg-end <sec>]
     [--music-start <sec>] [--duck-threshold 0.04] [--duck-ratio 8]
-    [--no-ducking]
+    [--no-ducking] [--project-dir <project>]
 ```
+Preconditions, enforced in code (stage 12): the script refuses with a
+nonzero exit and renders nothing unless, in the project directory
+(`--project-dir`, or discovered upward from the video), `MUSIC_LICENSE.md`
+exists (project root or `exports/`) and documents this exact track by
+SHA-256; `MUSIC_STATUS.json` is `SELECTED` or `MIXED_UNVERIFIED` with a
+selection record whose `track_sha256` matches the music file and whose
+`analysis_passed` is true; and `MUSIC_PLAN.json` exists, names this exact
+track by SHA-256, and its `music_start_s` matches `--music-start`.
+On success the mixer records the mixed master (`mixed_master.file` /
+`mixed_master.sha256`) in `MUSIC_STATUS.json`; candidate exports must
+be rendered from exactly that file.
 Sidechain-ducks the music under speech (a true sidechain compressor
 keyed on the dialogue, on top of the intro/background/outro envelope;
 `--no-ducking` turns it off), loops/trims it to the video
@@ -258,7 +283,10 @@ Each must be within the smaller of 5 seconds and 5% of the chosen target.
 The two streams must start within 0.10 seconds and end within 0.15 seconds
 of each other. The container time and the stream span must agree within
 0.15 seconds. The report records the start and end of each stream.
-An existing project record without a target defaults to 120 seconds. A missing
+A project record without a target stops verification: the gate refuses
+a missing `target_duration_s` — the length is never silently assumed —
+and it also refuses a record whose `target_duration_source` is not
+`"asked"` or `"defaulted"`. A missing
 project record stops verification. A target that is present must be a positive
 finite JSON number.
 
@@ -267,7 +295,34 @@ Record `track.title`, `track.file`, and `selection.method` (`agent`,
 `selection.analysis_passed: true` and `selection.track_sha256`. Use
 `selection.applied_profile` for one active profile or `applied_profiles`
 for a list. Stage 7 reads the active styles and directions in
-`project_state.json.music_preferences`. For a relative tempo request,
+`project_state.json.music_preferences`.
+
+**Profile vocabulary — the only values `applied_profile` /
+`applied_profiles` (and the `styles` / `directions` lists in
+`music_preferences`) may take.** These are the canonical names exactly
+as `analyze_music.py` accepts them; anything else fails the gate with
+`unknown music profile`. Matching is case-insensitive and treats
+hyphens, slashes and commas as spaces.
+
+- Default: `default` (alias: `sizzle`)
+- Styles: `dance`, `hip hop`, `electronic`, `electro`, `cinematic`,
+  `rock`, `pop`, `country`, `funk`, `jazz`, `ambient`, `acoustic`,
+  `soul`, `classical`
+- Directions: `more upbeat dance`, `more energy bigger`,
+  `calmer lighter`, `more cinematic`, `funkier groovier`,
+  `more modern electronic`, `more classic organic`
+
+Accepted aliases (normalized to the canonical name): `hiphop` →
+`hip hop`; `soul r&b`, `r&b` → `soul`; `more upbeat`,
+`more upbeat dance style` → `more upbeat dance`; `more energy`,
+`bigger` → `more energy bigger`; `calmer`, `lighter` →
+`calmer lighter`; `funkier`, `groovier` → `funkier groovier`;
+`more modern` → `more modern electronic`; `more classic` →
+`more classic organic`. A profile entry may also be an object
+`{"name": <canonical name>}`; `jazz` additionally accepts a
+`swing_review` listening note and `hip hop` a `trap_review` note,
+which the reference's exceptions require. Record canonical names in
+the state files so the gate, the docs and the code agree. For a relative tempo request,
 save the rejected audio before replacing it and record the comparison in
 `relative_tempo`. Set `direction` to `faster` or `slower`, `previous_bpm`
 to the rejected file’s measured tempo, `previous_track_file` to its saved
@@ -306,13 +361,81 @@ the underlying grant and credit terms. The gate validates the written record.
 ## export_platforms.py — platform exports
 
 ```
+PY scripts/export_platforms.py <input_video> <platform> --candidates [--output-dir .]
+    [--project-dir <project>]
 PY scripts/export_platforms.py <input_video> <platform> [--output-dir .]
+    [--project-dir <project>]
 PY scripts/export_platforms.py --list
 ```
+Delivery is gated in code; both modes require the production project
+(`--project-dir`, or discovered upward from the input video via
+`MUSIC_STATUS.json`) and refuse outside one.
+
+- `--candidates` (stage 13): renders candidate exports for the
+  stage-14 gate. Requires `MUSIC_STATUS.json` state `MIXED_UNVERIFIED`
+  or `VERIFIED` — a dialogue-only or unmixed reel cannot be exported
+  at all. Receipts are stamped `"candidate": true`; candidates are not
+  deliverables.
+- Default (delivery): produces the deliverable export only when
+  `MUSIC_VERIFICATION.json` shows `pass` and `delivery_ready` true,
+  `MUSIC_STATUS.json` is `VERIFIED`, and the record's `master_sha256`
+  matches the input video. The file delivered is the exact
+  gate-verified candidate bytes for that platform, hash-checked
+  against the verification record — never a fresh unchecked render —
+  and its receipt is re-stamped `"candidate": false`. Delivery also
+  re-measures those exact bytes before placing them: the video and
+  audio stream durations, the stream span and the container duration
+  must each fit `project_state.json`'s `target_duration_s` within the
+  smaller of 5 seconds and 5% of the target (the same tolerance the
+  stage-14 gate uses), with the streams starting and ending together;
+  an off-length file refuses delivery even against a passing record.
+  A platform the passed gate did not verify refuses: render it as a
+  candidate and include it in a fresh gate run.
+
 Standard deliverables: `youtube-1080` (1920×1080) and `instagram-reels`
 (1080×1920, full chosen duration). Other presets (youtube-4k, instagram-feed, tiktok,
 linkedin, twitter) only on request. Wide presets letterbox; vertical
 presets scale-and-pad — aspect is always preserved, never stretched.
 All exports use libx264, AAC, yuv420p and faststart. The exporter writes
-`<output.mp4>.source.json` containing the preset, master hash and export hash.
+`<output.mp4>.source.json` containing the preset, master hash, export hash
+and candidate flag.
 Preset duration guidance never trims the local master.
+
+## review.py — post-delivery review record (stage 15)
+
+```
+PY scripts/review.py begin  --project-dir <project>
+PY scripts/review.py record --project-dir <project> --answers <answers.json>
+PY scripts/review.py check  --project-dir <project>
+```
+`begin` opens a review round in `REVIEW.json` — only when
+`MUSIC_VERIFICATION.json` shows `pass` and `delivery_ready` true — and
+prints the four stage-15 questions (overall, captions, music, music
+clipping/placement) exactly as written in SKILL.md. Ask them, wait for
+her answers, then `record` them: answers.json is an object keyed by
+`overall`, `captions`, `music`, `music_clipping_placement`, each
+`{"happy": true|false, "notes": "<her words>"}` — all four required.
+The round closes `complete` only when all four are happy, otherwise
+`changes_requested`; the music answers are mirrored into
+`MUSIC_STATUS.json`'s `verdict` and a summary into `project_state.json`.
+`check` is the closure gate: exit 0 only when `REVIEW.json` exists,
+its status is `complete`, its final round records her happy on all
+four questions, AND every state file that completion relies on is
+present and consistent — `MUSIC_VERIFICATION.json` (pass and
+delivery_ready true), `MUSIC_STATUS.json` at `VERIFIED`, the project
+state's review summary agreeing with `REVIEW.json`, and a delivered
+(non-candidate) export on disk for every gate-verified platform whose
+receipt and actual bytes still match the verification record's hash.
+Deleting or corrupting any of those after delivery fails the check. A
+production cannot be marked complete without it.
+
+**Resuming an interrupted production.** Read `project_state.json` and
+`MUSIC_STATUS.json` first and re-enter at the first incomplete stage,
+reusing verified artifacts. The later-stage scripts check their
+prerequisite state before working: `extract_clips.py` requires the
+stage-1 project state (with the recorded target and its source),
+`mix_audio.py` requires the stage-7 music state, license record and
+stage-12 timing plan, and `export_platforms.py` requires the project
+state for its delivery measurement. A missing prerequisite refuses
+with a message naming the stage whose state is missing and the stage
+to resume from — follow it instead of reconstructing state by hand.

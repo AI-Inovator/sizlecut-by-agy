@@ -5,6 +5,17 @@ Usage: extract_clips.py <input_video> <clips_json> [--output-dir ./clips]
 Accepts {"clips": [...]} or a list of {start, end, name/label, ...}.
 The manifest stores paths relative to its own directory. Existing clips
 are reused only when the source, exact range and encoded bytes still match.
+
+Intake gate: the cut stage does not proceed until the reel's length is
+on record. The project directory (via --project-dir, or discovered by
+searching upward from the video, cut list and output dir for
+project_state.json) must hold a project_state.json whose
+target_duration_s is a positive finite number and whose
+target_duration_source is "asked" (the owner was asked and answered,
+or accepted the default when asked) or "defaulted" (the ~120s default
+was recorded as defaulted because no answer was obtained). A missing
+project, a missing target, or a target with no recorded source refuses
+(nonzero exit, nothing cut) — the length is never silently assumed.
 """
 
 import argparse
@@ -48,6 +59,59 @@ def video_info(path):
 
 def write_json(path, data):
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def find_project_dir(*starts):
+    """Walk upward from each start (file or directory) for project_state.json."""
+    for start in starts:
+        here = Path(start).resolve()
+        if here.is_file():
+            here = here.parent
+        for candidate in (here, *here.parents):
+            if (candidate / "project_state.json").is_file():
+                return candidate
+    return None
+
+
+def check_duration_intake(project_dir, video, clips, output_dir):
+    """Refuse to cut until the chosen length and its source are on record."""
+    if project_dir:
+        project = Path(project_dir).resolve()
+        if not (project / "project_state.json").is_file():
+            raise ValueError(
+                f"intake gate: stage 1 state missing — no project_state.json "
+                f"in --project-dir {project}; resume from stage 1 (project "
+                "state and intake) before cutting")
+    else:
+        project = find_project_dir(video, clips, output_dir, Path.cwd())
+        if project is None:
+            raise ValueError(
+                "intake gate: stage 1 state missing — no Sizlecut project "
+                "(project_state.json) found above the video, cut list or "
+                "output dir; resume from stage 1 (create the project and "
+                "record the reel length at intake) before cutting; or pass "
+                "--project-dir")
+    try:
+        state = json.loads((project / "project_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"intake gate: cannot read project_state.json in {project}: {error}")
+    if not isinstance(state, dict):
+        raise ValueError("intake gate: project_state.json must be a JSON object")
+    target = state.get("target_duration_s")
+    if type(target) not in (int, float) or not math.isfinite(target) or target <= 0:
+        raise ValueError(
+            "intake gate: project_state.json has no valid target_duration_s — "
+            "ask the owner how long the reel should be (about two minutes is "
+            "the default) and record her answer before cutting")
+    source = state.get("target_duration_source")
+    if source not in ("asked", "defaulted"):
+        raise ValueError(
+            "intake gate: project_state.json does not record how the length "
+            "was set — set target_duration_source to \"asked\" (she was asked "
+            "and answered, or accepted the default when asked) or \"defaulted\" "
+            "(the default was recorded because no answer was obtained); the "
+            "length is never silently assumed")
+    return project
 
 
 def clip_is_current(path, identity):
@@ -172,8 +236,13 @@ def main():
     parser.add_argument("video", type=Path)
     parser.add_argument("clips", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("./clips"))
+    parser.add_argument("--project-dir", type=Path, default=None,
+                        help="Sizlecut project directory holding project_state.json "
+                             "(default: discovered upward from the video, cut list "
+                             "or output dir)")
     args = parser.parse_args()
     try:
+        check_duration_intake(args.project_dir, args.video, args.clips, args.output_dir)
         args.output_dir.mkdir(parents=True, exist_ok=True)
         directory = os.open(args.output_dir, os.O_RDONLY)
         try:

@@ -47,7 +47,42 @@ skill: it has no access to the files and tools on the user's Mac. Codex
 is the OpenAI runtime that can, and it runs on the user's ChatGPT
 subscription.
 
-Version: 2.6 (corrected release candidate). At the start of each new
+Version: 2.7. The 2.6 contract was prose; 2.7 enforces it in code, so a
+step cannot be silently skipped. (1) The intake length is gated at the
+cut stage: extract_clips.py refuses unless project_state.json records
+target_duration_s and target_duration_source ("asked" or "defaulted")
+— the length is never silently assumed. (2) mix_audio.py enforces the
+stage-12 preconditions itself: it refuses unless MUSIC_LICENSE.md
+documents the exact track, MUSIC_STATUS.json is SELECTED or
+MIXED_UNVERIFIED with a passed, hash-matching selection record, and
+MUSIC_PLAN.json names the same track with a matching start offset.
+(3) Delivery is gated in export_platforms.py: stage 13 renders
+--candidates only from a contract mix (a dialogue-only reel cannot be
+exported at all), and a deliverable export exists only after the
+stage-14 gate passes — the delivered bytes are the exact gate-verified
+candidate bytes, hash-checked, never a fresh unchecked render, so a
+music-less deliverable is impossible rather than unrecommended.
+(4) The stage-15 review is a mechanism: scripts/review.py opens a
+round in REVIEW.json only after a gate-passed delivery, records her
+answers to all four questions, mirrors the music verdict into
+MUSIC_STATUS.json, and `review.py check` fails until a recorded round
+ends with her happy on all four — a production cannot be marked
+complete without it. (5) The canonical applied_profile vocabulary is
+documented in SCRIPT_REFERENCE.md, exactly as analyze_music.py accepts
+it. (6) Gap closure within this same 2.7 release: delivery re-measures
+the finished reel — export_platforms.py probes the exact bytes it is
+about to deliver and refuses unless the video and audio stream
+durations, the stream span and the container duration each fit
+target_duration_s within the smaller of 5 seconds and 5% of the
+target, so an off-length reel cannot be delivered on a stale or
+mismatched verification record. The later-stage scripts (cut, mix,
+export) name the stage whose state is missing and the stage to resume
+from when a prerequisite state file is absent. And `review.py check`
+no longer takes REVIEW.json's word alone: it validates the whole
+chain completion relies on — the gate record (pass, delivery_ready),
+MUSIC_STATUS.json at VERIFIED, the project state's review summary,
+and a delivered export on disk for every gate-verified platform whose
+receipt and actual bytes still match the verification record. (2.6, corrected release candidate: at the start of each new
 reel, the owner chooses its length, with about two minutes as the default.
 The delivery gate checks the actual playing time of the master and both exports
 against that choice. Hashes bind the check to the current production. A successful stage-14 finalization
@@ -73,7 +108,7 @@ perpetual loop with two doors every round — the agent re-runs it with
 its own new decisions, or applies her input — and it ends only when she
 says she is happy. Her caption and music preferences are recorded in
 the project state and steer every later round and reel. The music source
-catalog in `references/stock-music.md` was also widened substantially.
+catalog in `references/stock-music.md` was also widened substantially.)
 (2.2 rewrote the music workflow: the agent chooses the track itself from
 a wide, verified pool — including tracks generated to spec on the user's
 own account — proves the fit by measuring the audio, times the track to
@@ -193,10 +228,17 @@ At the start of every new reel, use the owner's stated length. If she
 has not given one, ask “How long would you like this reel to be? About
 two minutes is the default.” Accept seconds or minutes, including
 fractional values. Record the choice in seconds as the positive, finite
-JSON number `project_state.json` → `target_duration_s`. Use 120 when
-she leaves the length to you or accepts the default. On resume, keep
-the recorded target. A legacy state with the field absent defaults to
-120 seconds. A missing project record stops verification. Recover the recorded
+JSON number `project_state.json` → `target_duration_s`, and record how
+it was set in `target_duration_source`: `"asked"` when she answered
+(including accepting the default when asked), `"defaulted"` when no
+answer was obtained and the default is being recorded as defaulted.
+Use 120 when she leaves the length to you or accepts the default. On resume, keep
+the recorded target. A state with the field absent does not proceed
+anywhere: the gate refuses a missing target outright — it never
+defaults to 120 seconds — and extract_clips.py refuses until both
+the target and its source are on record; the gate likewise refuses a
+record whose `target_duration_source` is not `"asked"` or
+`"defaulted"`. A missing project record stops verification. Recover the recorded
 choice before resuming. A present but invalid target needs correction. This intake
 choice is separate from moments approval.
 
@@ -339,7 +381,11 @@ sizzle measurements unless she has named a style or direction. A
 supplied track needs successful technical analysis. Any style or
 direction the owner requests also applies to that track. Apply all the
 named profiles and record their names and any required listening
-judgments. If her track fails, retain her direction, record the reason
+judgments. Record profile names in their canonical form — the exact
+vocabulary `analyze_music.py` accepts is listed in
+`SCRIPT_REFERENCE.md` (styles, directions, the `default` profile and
+its aliases); any other value fails the stage-14 gate as an unknown
+profile. If her track fails, retain her direction, record the reason
 and request a usable file or revised direction before changing tracks.
 Record every candidate you reject, with its
 reason, in `MUSIC_STATUS.json`. Library descriptions, titles and BPM tags
@@ -447,7 +493,13 @@ documents this exact track; the track file exists locally, decodes and is
 not silent; the selection record for this exact track is in
 `MUSIC_STATUS.json` with its analysis passed. If any one fails, do not mix
 and never fall back to dialogue-only audio — return the status to the
-stage that failed and follow stage 7's escalation.
+stage that failed and follow stage 7's escalation. mix_audio.py
+enforces this in code, not just in this paragraph: it refuses (nonzero
+exit, nothing rendered) unless the license record names this track by
+SHA-256, the status is SELECTED or MIXED_UNVERIFIED with a passed,
+hash-matching selection record, and `MUSIC_PLAN.json` exists for this
+track — and its `--music-start` must be the plan's `music_start_s`, so
+run the timing plan before mixing.
 
 **Plan the timing first.** The music is fitted to the edit, never laid
 down from 0:00 by default. Run
@@ -486,8 +538,12 @@ exports. If the mix cannot be repaired after bounded retries, set
 MIX_FAILED and report the blocker.
 
 ### 13. Export — two standard deliverables
-Render both candidates in the production workspace. Keep them there until the gate authorizes delivery. From the finished, mixed master run export_platforms.py twice:
-`youtube-1080` (1920×1080) and `instagram-reels` (1080×1920). Both
+Render both candidates in the production workspace. Keep them there until the gate authorizes delivery. From the finished, mixed master run export_platforms.py twice with `--candidates` (into `work/candidates/`):
+`youtube-1080` (1920×1080) and `instagram-reels` (1080×1920). The
+exporter enforces the gate in code: candidate renders require the
+music status MIXED_UNVERIFIED or VERIFIED, so a dialogue-only or
+unmixed reel cannot be exported at all, and candidates are stamped as
+candidates in their receipts — they are not deliverables. Both
 local files must preserve the full chosen running time, including for
 vertical exports over three minutes. A platform's current posting limits
 are a separate matter if the owner later requests publication.
@@ -520,6 +576,11 @@ already VERIFIED production, rerun the command without `--finalize`.
 Any later change to a verified input requires a fresh check on the
 current evidence. Require exit 0, `pass: true`, `delivery_ready: true`,
 VERIFIED state and matching file hashes before handing over either export.
+Only then produce the deliverables: run export_platforms.py without
+`--candidates` for each platform — it checks the verification record
+itself and places the exact gate-verified candidate bytes (never a
+fresh render) as the deliverable, refusing if the gate has not passed
+on the current master. Hand over only those delivered files.
 If a body window fails, inspect its time and level. Adjust the bed level or
 ducking if needed, then rerender the master, alignment and both exports.
 After any failed gate, keep all renders in the workspace. Deliver only
@@ -543,7 +604,13 @@ could not be performed.
 complete production by asking the user four short questions, in plain
 words, and waiting for her answers. This review is her only creative
 input after the moments approval, and it comes after delivery, never
-before:
+before. It is a mechanism, not a closing courtesy: open the round with
+`scripts/review.py begin --project-dir <project>` (it refuses until
+the gate has passed and prints the four questions), ask them, and
+record her answers with `review.py record --answers <file>` — all four
+answers, every round, into `REVIEW.json`. The production is not
+complete until `review.py check` exits 0, which requires a recorded
+round ending with her happy on all four questions:
 
 1. **Overall** — "Are you happy with the reel?"
 2. **Captions — her decision** — "Do you want any changes to the
@@ -557,7 +624,8 @@ before:
    where it peaks — does that work for you?"
 
 If she is happy with everything, record the verdicts (in
-`MUSIC_STATUS.json` for the music, and in the project state) and note
+`MUSIC_STATUS.json` for the music, and in the project state — review.py
+writes both when the answers are recorded) and note
 what she liked in `music_preferences` and `caption_preferences`. If she
 says no to anything, she gets the two doors described below — every
 round, the same two doors. Never answer feedback with tracks for her to
@@ -739,7 +807,8 @@ A production is complete only when ALL of these hold. Anything less is an
 incomplete production — say so, and name what is missing.
 
 - [ ] Every accessible episode transcribed and reviewed
-- [ ] The owner set the duration or accepted the default. The mixed
+- [ ] The owner set the duration or accepted the default, and
+  `target_duration_source` records which (`asked` / `defaulted`). The mixed
   master and both exports meet that target in actual playback and in each
   audio and video stream. Picture and sound start and end together.
 - [ ] Selected moments approved by the user
@@ -755,8 +824,9 @@ incomplete production — say so, and name what is missing.
 - [ ] verify_music.py gate passed on both exports; MUSIC_VERIFICATION.json
   hashes match the delivered files; MUSIC_STATUS.json reports VERIFIED
 - [ ] Delivery ran the structured post-delivery review (overall,
-  captions as her decision, music, and music clipping/placement);
-  every answer is recorded — music verdict, named directions and
+  captions as her decision, music, and music clipping/placement)
+  through `scripts/review.py`; `REVIEW.json` records every round and
+  `review.py check` exits 0 — every answer is recorded — music verdict, named directions and
   styles in `MUSIC_STATUS.json` / `music_preferences`, caption
   feedback in `caption_preferences` — and the loop ran until she said
   she was happy: every "not happy" round offered the same two doors
@@ -780,6 +850,23 @@ completed work. Use a bounded number of retries — never loop forever.
 Preserve logs and the last valid checkpoint. Never instruct the user to
 debug Python, FFmpeg, JSON or shell errors, and never substitute a
 lower-quality or incomplete deliverable without naming what is missing.
+
+## Resuming an interrupted production
+
+When you return to an unfinished production — a new session, a crash, a
+machine that slept — do not restart from memory and do not guess which
+stages are done. Read `project_state.json` and `MUSIC_STATUS.json` first:
+they are the record of where the production stands (the recorded target
+length and its source, the music state, the review summary). Then re-enter
+at the first stage whose outputs are missing or unverified, reusing every
+verified artifact already on disk — transcripts, clips, the selection,
+the plan. The later-stage scripts help you: extract_clips.py,
+mix_audio.py and export_platforms.py check their prerequisite state
+files before doing any work and, when one is absent, fail with a message
+naming the stage whose state is missing and the stage to resume from.
+Follow that message rather than working around it. A state you cannot
+find is a stage that has not happened — redo that stage; never
+reconstruct its record by hand.
 
 Interrupt the user only for the new reel's running time when unspecified,
 the selected-moments approval, a necessary
@@ -819,7 +906,11 @@ script with an improvised one.
   verification of the finished mix
 - `scripts/mix_audio.py` — music bed, ducking, fades, planned start offset
 - `scripts/verify_music.py` — pre-delivery music gate (stage 14)
-- `scripts/export_platforms.py` — platform exports
+- `scripts/export_platforms.py` — platform exports: `--candidates`
+  renders for the gate; the default delivery mode places only
+  gate-verified bytes
+- `scripts/review.py` — post-delivery review record and closure gate
+  (stage 15): begin / record / check against `REVIEW.json`
 
 The music catalog, measured profiles and rights rules are in
 `references/stock-music.md`. The commands for transcription, rendering,

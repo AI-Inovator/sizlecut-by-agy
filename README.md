@@ -107,6 +107,8 @@ The original README mentioned a separate security review. Its report was not inc
 - `SCRIPT_REFERENCE.md` — exact script interfaces
 - `install.sh` — the macOS release installer
 - `scripts/` — analyze, transcribe, extract, build, captions, finish, mix, export
+- `scripts/verify_music.py` — the stage-14 music verification gate the exports must pass
+- `scripts/review.py` — the stage-15 post-delivery review record and production-closure check
 - `references/stock-music.md` — music sources, measured criteria and rights records
 
 Questions or problems: open an issue on this repository, or ask Claude in your local session — it is instructed to repair Sizlecut's own setup itself.

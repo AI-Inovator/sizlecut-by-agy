@@ -31,7 +31,7 @@ RELEASE_FILES=(SKILL.md README.md AGENTS.md SCRIPT_REFERENCE.md install.sh
   references/stock-music.md scripts/analyze_video.py scripts/analyze_music.py
   scripts/build_reel.py scripts/export_platforms.py scripts/extract_clips.py
   scripts/finish_reel.py scripts/make_captions.py scripts/mix_audio.py
-  scripts/transcribe.py scripts/verify_music.py)
+  scripts/review.py scripts/transcribe.py scripts/verify_music.py)
 SOURCE_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

@@ -281,9 +281,22 @@ def media_streams(path):
 
 
 def runtime_target(project_state):
-    target = project_state.get("target_duration_s", 120.0)
+    if "target_duration_s" not in project_state:
+        raise ValueError(
+            "project_state.target_duration_s is missing — the target reel "
+            "length was never recorded at intake (stage 1); the gate does "
+            "not assume a length, so record target_duration_s and "
+            "target_duration_source at intake before verifying")
+    target = project_state.get("target_duration_s")
     if type(target) not in (int, float) or not math.isfinite(target) or target <= 0:
         raise ValueError("project_state.target_duration_s must be a positive finite number of seconds")
+    source = project_state.get("target_duration_source")
+    if source not in ("asked", "defaulted"):
+        raise ValueError(
+            "project_state.target_duration_source must be \"asked\" or "
+            f"\"defaulted\" — the recorded length has no valid source "
+            f"(found {source!r}); record how the length was set at intake "
+            "before verifying")
     return float(target), min(5.0, 0.05 * target)
 
 
@@ -357,6 +370,7 @@ def verify(args, result):
         check("analysis_hash", result["analysis_sha256"] == selection["analysis_sha256"], result["analysis_sha256"])
 
     license_paths = list(dict.fromkeys(p.resolve() for p in [project/"MUSIC_LICENSE.md",
+                             project/"exports"/"MUSIC_LICENSE.md",
                              *(Path(e).absolute().parent/"MUSIC_LICENSE.md" for e in args.exports)] if p.is_file()))
     if not license_paths:
         raise ValueError("MUSIC_LICENSE.md missing")
